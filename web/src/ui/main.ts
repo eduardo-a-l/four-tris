@@ -111,6 +111,11 @@ const el = (tag: string, text = '', cls = '') => { const n = document.createElem
 const button = (text: string, run: () => void, cls = '') => { const b = el('button', text, cls); b.onclick = run; return b; };
 const closed = new Set<string>();
 const level = (n: number) => ['Very easy', 'Easy', 'Medium', 'Hard', 'Very hard'][n - 1] ?? 'Medium';
+function validation(e: Exercise) {
+  const box = el('div', '', 'box');
+  box.append(el('small', 'Validation'), e.mode === 'exact' ? 'Exact sequence' : 'Board states');
+  return box;
+}
 function remove(e: Exercise) {
   if (!confirm(`Delete “${e.name}”?`)) return;
   current = null; delete stats[e.id]; write('trainer-stats-v1', stats);
@@ -127,7 +132,9 @@ function render() {
     head.onclick = () => { selected = g.id; if (d.open) closed.add(g.id); else closed.delete(g.id); };
     d.append(head, ...list.filter(e => `${e.name} ${e.tags}`.toLowerCase().includes(query)).map(e => {
       const st = stats[e.id];
-      return button(`${st?.solved ? '●' : st?.attempts ? '◐' : '○'}  ${e.name}`, () => { selected = g.id; practise(e); }, e.id === current?.id ? 'ex on' : 'ex');
+      const row = button('', () => { selected = g.id; practise(e); }, e.id === current?.id ? 'ex on' : 'ex');
+      row.append(el('i', '', st?.solved ? 'dot solved' : st?.attempts ? 'dot tried' : 'dot'), e.name);
+      return row;
     }));
     if (g.id) d.append(
       button('Rename', () => { const n = prompt('New name', g.name)?.trim(); if (n) { g.name = n; saveGroups(); } }),
@@ -140,11 +147,11 @@ function render() {
   $('info').replaceChildren();
   if (e) {
     const tags = el('div');
-    tags.append(el('span', level(e.difficulty), 'tag level'), ...e.tags.map(t => el('span', t, 'tag')));
+    tags.append(el('span', level(e.difficulty), `tag l${e.difficulty}`), ...e.tags.map(t => el('span', t, 'tag')));
     const st = stats[e.id];
     const actions = el('p', '', 'row');
     actions.append(button('Edit', () => load(e)), button('Delete', () => remove(e)));
-    $('info').append(el('h2', e.name), tags, el('p', e.description), el('p', `Validation: ${e.mode === 'exact' ? 'exact sequence' : 'board states'}`),
+    $('info').append(el('h2', e.name), tags, el('p', e.description), validation(e),
       el('p', describe([st]) + (st?.bestMs ? `, best ${(st.bestMs / 1000).toFixed(1)}s` : '')), ...groups.map(g => {
         const label = el('label'), box = document.createElement('input');
         box.type = 'checkbox'; box.checked = g.ids.includes(e.id);
@@ -283,19 +290,27 @@ for (const id of ['active', 'hold', 'queue'] as const)
 
 function square(col: number, row: number, color: string, alpha = 1, size = S) {
   g.globalAlpha = alpha; g.fillStyle = color; g.beginPath();
-  g.roundRect(col * S + 1, row * S + 1, size - 2, size - 2, 3); g.fill(); g.globalAlpha = 1;
+  const x = col * S + 1, y = row * S + 1, w = size - 2;
+  g.roundRect(x, y, w, w, 4); g.fill();
+  if (alpha < 1) { g.globalAlpha = 0.8; g.strokeStyle = color; g.lineWidth = 1.5; g.stroke(); }
+  else {
+    g.fillStyle = '#fff5'; g.fillRect(x + 3, y + 2, w - 6, 3);
+    g.fillStyle = '#0004'; g.fillRect(x + 3, y + w - 5, w - 6, 3);
+  }
+  g.globalAlpha = 1;
 }
-function panel(x: number, title: string, height: number) {
+function panel(x: number, title: string, height: number, top = 3 * S) {
   g.fillStyle = '#101125'; g.strokeStyle = '#3a3c68'; g.lineWidth = 1.5;
-  g.beginPath(); g.roundRect(x, 3 * S, LEFT * S - 14, height, 10); g.fill(); g.stroke();
+  g.beginPath(); g.roundRect(x, top, LEFT * S - 14, height, 10); g.fill(); g.stroke();
   g.fillStyle = '#ecebff'; g.font = '600 15px system-ui'; g.textAlign = 'center';
-  g.fillText(title, x + (LEFT * S - 14) / 2, 3 * S + 24);
+  g.fillText(title, x + (LEFT * S - 14) / 2, top + 24);
 }
 function mini(p: Piece, center: number, top: number) {
   const cells = shape(p, 0), xs = cells.map(c => c[0]), ys = cells.map(c => c[1]), m = 22;
   const left = center - (Math.min(...xs) + Math.max(...xs) + 1) * m / 2;
   for (const [x, y] of cells) square((left + x * m) / S, (top + (Math.max(...ys) - y) * m) / S, COLORS[p], 1, m);
 }
+let counter: [string, string][] = [];
 function draw() {
   g.clearRect(0, 0, canvas.width, canvas.height);
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < WIDTH; x++) {
@@ -307,7 +322,7 @@ function draw() {
   if (game.active && !hint?.board) {
     let ghost = game;
     for (let n = move(ghost, 0, -1); n !== ghost; n = move(ghost, 0, -1)) ghost = n;
-    for (const [s, a] of [[ghost, 0.3], [game, 1]] as const)
+    for (const [s, a] of [[ghost, 0.22], [game, 1]] as const)
       for (const [x, y] of cellsOf(s.active!)) if (y < ROWS) square(LEFT + x, ROWS - 1 - y, COLORS[s.active!.piece], a);
   }
   const outline = (x: number, y: number, color: string) => { g.strokeStyle = color; g.lineWidth = 3; g.strokeRect((LEFT + x) * S + 3, (ROWS - 1 - y) * S + 3, S - 6, S - 6); };
@@ -317,6 +332,13 @@ function draw() {
   panel(2, 'Hold', 130); panel(right, 'Next', 390);
   if (game.hold) mini(game.hold, 2 + half, 3 * S + 52);
   game.queue.slice(0, 5).forEach((p, i) => mini(p, right + half, 3 * S + 50 + i * 68));
+  if (counter.length) {
+    panel(right, '', 130, 17 * S);
+    counter.forEach(([label, value], i) => {
+      g.fillStyle = '#9c9cc4'; g.font = '12px system-ui'; g.fillText(label, right + half, 17 * S + 28 + i * 54);
+      g.fillStyle = '#ecebff'; g.font = '600 20px system-ui'; g.fillText(value, right + half, 17 * S + 52 + i * 54);
+    });
+  }
   if (game.toppedOut) { g.fillStyle = '#ff7b8a'; g.fillText('Topped out', 2 + half, 9 * S); }
 }
 function frame(now: number) {
@@ -328,7 +350,7 @@ function frame(now: number) {
   }
   $('status').textContent = status(); $('hinttext').textContent = hint?.text ?? '';
   const secs = mode === 'practice' ? ((attempt.end || now) - attempt.at) / 1000 : 0;
-  $('counter').textContent = mode === 'practice' ? `Pieces ${progress.placed}    Time ${secs.toFixed(2)}s` : '';
+  counter = mode === 'practice' ? [['Pieces', String(progress.placed)], ['Time', `${secs.toFixed(2)}s`]] : [];
   checkpoints(); draw(); requestAnimationFrame(frame);
 }
 document.querySelectorAll<HTMLElement>('[data-go]').forEach(b => b.onclick = () => {
