@@ -46,9 +46,17 @@ summary{list-style:none;border-radius:8px;padding:8px}summary:hover{background:#
 .box{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:12px 0}.box small{display:block;color:var(--dim)}
 #hints .row{display:grid;grid-template-columns:repeat(2,1fr)}
 .cp b{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;border:2px solid #8b8bc0}.cp.on b{border-color:#b7a5ff;background:var(--accent)}.cp canvas{background:#0e0f22;border:1px solid var(--line);border-radius:4px}
+
+#palette{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:6px 0 12px}#palette button{height:34px;padding:0;border:2px solid transparent}#palette .on{border-color:#fff;box-shadow:0 0 0 3px var(--accent)}
+details>button:not(.ex){font-size:12px;color:var(--dim)}
+#tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}#tiles strong{font-size:26px}
+td,th{padding:11px 10px}th{color:var(--dim);font-weight:500}tbody tr:hover td,tr+tr:hover td{background:#1f2040}
+.page{padding:24px}#settingsPage label{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding:10px 0;margin:0}#settingsPage input{width:120px}
+#hinttext{border-left:3px solid var(--accent)}#info h2{font-size:22px}#info .row button{flex:1}
+@media(max-width:600px){#tiles{grid-template-columns:1fr 1fr}main{padding:8px}header b{margin-right:8px}}
 </style>
 <header><b><i>▙</i>Stacklab</b><nav><button data-go="practice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>Practice</button><button data-go="editor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16z"/></svg>Editor</button><button data-go="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Statistics</button><button data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6"/></svg>Settings</button></nav>
-<button id="profile" data-go="profile" title="Profile">☺</button></header>
+<button id="profile" data-go="profile" title="Profile"><svg viewBox="0 0 24 24" style="margin:0"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0"/></svg></button></header>
 <main>
 <aside class="card"><div class="row"><h3>Exercises</h3><button id="add" title="New group">New group</button><button id="new" class="primary" title="New exercise">+</button></div>
 <p><input id="search" placeholder="Search exercises"></p><div id="library"></div>
@@ -63,11 +71,11 @@ summary{list-style:none;border-radius:8px;padding:8px}summary:hover{background:#
 <div class="card"><div class="row"><h3 id="cptitle">Checkpoints</h3><button id="cptoggle">Show</button></div><div id="cplist" hidden></div></div>
 <div class="card" id="hints"><h3>Hints</h3><div class="row"><button id="hpiece">Next piece</button><button id="hplace">Placement</button><button id="hcheck">Checkpoint</button><button id="hsol">Solution</button><button id="hprev">‹</button><button id="hnext">›</button><button id="hoff">Hide</button></div><p id="hinttext"></p></div></div>
 <div class="editor">
-<div class="card" id="panel"><h3>Starting position</h3><label>Paint <select id="color"></select></label><label>Active piece <select id="active"></select></label><label>Hold <select id="hold"></select></label><label>Queue <input id="queue"></label><button id="clear">Clear board</button><p>Drag to paint, right-drag to erase.</p></div>
+<div class="card" id="panel"><h3>Starting position</h3><label>Paint</label><select id="color" hidden></select><div id="palette"></div><label>Active piece <select id="active"></select></label><label>Hold <select id="hold"></select></label><label>Queue <input id="queue"></label><button id="clear">Clear board</button><p>Drag to paint, right-drag to erase.</p></div>
 <div class="card" id="form"><h3>Exercise</h3><button id="record" class="primary">Record solution</button>
 <label>Name <input id="name"></label><label>Description <input id="desc"></label><label>Difficulty <select id="difficulty"></select></label><label>Tags, comma separated <input id="tags"></label><label>Validation <select id="validation"><option value="exact">Exact sequence</option><option value="board">Board states</option></select></label><label><input type="checkbox" id="clears"> Checkpoints require the same clear or spin</label><button id="save" class="primary">Save exercise</button></div></div>
 </div></main>
-<div class="page card" id="statsPage"><h2>Statistics</h2><table id="statsTable"></table></div>
+<div class="page card" id="statsPage"><h2>Statistics</h2><div id="tiles"></div><table id="statsTable"></table></div>
 <div class="page card" id="settingsPage"><h2>Handling</h2><label>DAS (ms) <input type="number" id="das" min="0"></label><label>ARR (ms) <input type="number" id="arr" min="0"></label><label>Soft drop factor <input type="number" id="sdf" min="1"></label>
 <p>Keys follow TETR.IO defaults: arrows, Space, Z/X/A to rotate, C or Shift to hold, R to retry, G for a random exercise in the group, F for one from all, Ctrl+Z to undo.</p></div>
 <div class="page card" id="profilePage"><h2>Profile</h2><p>Profiles aren’t available yet. Your exercises and statistics are saved in this browser.</p></div>

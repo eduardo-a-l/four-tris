@@ -159,6 +159,11 @@ function render() {
         label.append(box, ` In ${g.name}`); return label;
       }), actions);
   } else $('info').append(el('p', 'No exercise selected.'));
+  const total = (k: 'attempts' | 'solved' | 'mistakes') => library.reduce((n, x) => n + (stats[x.id]?.[k] ?? 0), 0);
+  const rate = total('attempts') ? `${Math.round(100 * total('solved') / total('attempts'))}%` : '–';
+  $('tiles').replaceChildren(...[['Attempts', total('attempts')], ['Solved', total('solved')], ['Completion', rate], ['Mistakes', total('mistakes')]].map(([name, v]) => {
+    const tile = el('div', '', 'box'); tile.append(el('small', String(name)), el('strong', String(v))); return tile;
+  }));
   const table = [['Exercise', 'Results', 'Best'], ...library.map(x => [x.name, describe([stats[x.id]]), stats[x.id]?.bestMs ? `${(stats[x.id].bestMs! / 1000).toFixed(1)}s` : ''])];
   $('statsTable').replaceChildren(...table.map((r, n) => { const tr = el('tr'); tr.append(...r.map(c => el(n ? 'td' : 'th', c))); return tr; }));
 }
@@ -290,14 +295,7 @@ for (const id of ['active', 'hold', 'queue'] as const)
 
 function square(col: number, row: number, color: string, alpha = 1, size = S) {
   g.globalAlpha = alpha; g.fillStyle = color; g.beginPath();
-  const x = col * S + 1, y = row * S + 1, w = size - 2;
-  g.roundRect(x, y, w, w, 4); g.fill();
-  if (alpha < 1) { g.globalAlpha = 0.8; g.strokeStyle = color; g.lineWidth = 1.5; g.stroke(); }
-  else {
-    g.fillStyle = '#fff5'; g.fillRect(x + 3, y + 2, w - 6, 3);
-    g.fillStyle = '#0004'; g.fillRect(x + 3, y + w - 5, w - 6, 3);
-  }
-  g.globalAlpha = 1;
+  g.roundRect(col * S + 1, row * S + 1, size - 2, size - 2, 3); g.fill(); g.globalAlpha = 1;
 }
 function panel(x: number, title: string, height: number, top = 3 * S) {
   g.fillStyle = '#101125'; g.strokeStyle = '#3a3c68'; g.lineWidth = 1.5;
@@ -322,7 +320,7 @@ function draw() {
   if (game.active && !hint?.board) {
     let ghost = game;
     for (let n = move(ghost, 0, -1); n !== ghost; n = move(ghost, 0, -1)) ghost = n;
-    for (const [s, a] of [[ghost, 0.22], [game, 1]] as const)
+    for (const [s, a] of [[ghost, 0.3], [game, 1]] as const)
       for (const [x, y] of cellsOf(s.active!)) if (y < ROWS) square(LEFT + x, ROWS - 1 - y, COLORS[s.active!.piece], a);
   }
   const outline = (x: number, y: number, color: string) => { g.strokeStyle = color; g.lineWidth = 3; g.strokeRect((LEFT + x) * S + 3, (ROWS - 1 - y) * S + 3, S - 6, S - 6); };
@@ -351,7 +349,8 @@ function frame(now: number) {
   $('status').textContent = status(); $('hinttext').textContent = hint?.text ?? '';
   const secs = mode === 'practice' ? ((attempt.end || now) - attempt.at) / 1000 : 0;
   counter = mode === 'practice' ? [['Pieces', String(progress.placed)], ['Time', `${secs.toFixed(2)}s`]] : [];
-  checkpoints(); draw(); requestAnimationFrame(frame);
+  checkpoints();
+  $('hprev').hidden = $('hnext').hidden = !hint?.board; $('hoff').hidden = !hint; draw(); requestAnimationFrame(frame);
 }
 document.querySelectorAll<HTMLElement>('[data-go]').forEach(b => b.onclick = () => {
   const go = b.dataset.go!;
@@ -375,6 +374,15 @@ const opts = (id: string, list: [string, string][]) => $(id).append(...list.map(
 const all: [string, string][] = [...'IOTSZJL'].map(p => [p, p]);
 opts('color', [['G', 'Garbage'], ...all, ['', 'Erase']]); opts('active', [['', 'From queue'], ...all]); opts('hold', [['', 'Empty'], ...all]);
 opts('difficulty', [1, 2, 3, 4, 5].map(n => [String(n), level(n)]));
+$('palette').append(...['G', ...'IOTSZJL', ''].map(v => {
+  const b = button(v ? '' : '✕', () => {
+    $<HTMLSelectElement>('color').value = v;
+    for (const other of $('palette').children) other.classList.toggle('on', other === b);
+  }, v === 'G' ? 'on' : '');
+  b.title = v === 'G' ? 'Garbage' : v || 'Erase';
+  if (v) b.style.background = COLORS[v];
+  return b;
+}));
 Object.assign(HANDLING, read('trainer-handling-v1', {}));
 for (const k of ['das', 'arr', 'sdf'] as const) {
   const input = $<HTMLInputElement>(k);
