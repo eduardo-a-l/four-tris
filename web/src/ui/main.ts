@@ -219,6 +219,12 @@ addEventListener('keydown', e => {
     e.preventDefault();
     return e.code === 'KeyY' || e.shiftKey ? step(future, past) : step(past, future);
   }
+  const shortcut = { KeyG: 'randomGroup', KeyF: 'random' }[e.code];
+  if (shortcut && v === 'practice' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (!e.repeat) { shifter.clear(); soft = false; $(shortcut).click(); }
+    return;
+  }
   if (editing || !actions[e.code]) return;
   e.preventDefault();
   if (!e.repeat) actions[e.code]();

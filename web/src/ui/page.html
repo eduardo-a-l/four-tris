@@ -34,7 +34,7 @@ body:not([data-view=stats]) #statsPage,body:not([data-view=settings]) #settingsP
 <main>
 <aside class="card"><div class="row"><h3>Exercises</h3><button id="add" title="New group">New group</button><button id="new" class="primary" title="New exercise">+</button></div>
 <p><input id="search" placeholder="Search exercises"></p><div id="library"></div>
-<p class="row"><button id="randomGroup">Random in group</button><button id="random" class="primary">Random from all</button></p>
+<p class="row"><button id="randomGroup">Random in group (G)</button><button id="random" class="primary">Random from all (F)</button></p>
 <p class="row"><button id="export">Export</button></p><label>Import <input type="file" id="import" accept=".json"></label></aside>
 <section id="stage" class="card"><div class="row"><h3 id="crumb"></h3><span class="practice"><button id="prev">‹</button> <span id="position"></span> <button id="nextex">›</button></span></div>
 <p id="status"></p><canvas id="view" width="540" height="690"></canvas>
@@ -51,6 +51,6 @@ body:not([data-view=stats]) #statsPage,body:not([data-view=settings]) #settingsP
 </div></main>
 <div class="page card" id="statsPage"><h2>Statistics</h2><table id="statsTable"></table></div>
 <div class="page card" id="settingsPage"><h2>Handling</h2><label>DAS (ms) <input type="number" id="das" min="0"></label><label>ARR (ms) <input type="number" id="arr" min="0"></label><label>Soft drop factor <input type="number" id="sdf" min="1"></label>
-<p>Keys follow TETR.IO defaults: arrows, Space, Z/X/A to rotate, C or Shift to hold, R to retry, Ctrl+Z to undo.</p></div>
+<p>Keys follow TETR.IO defaults: arrows, Space, Z/X/A to rotate, C or Shift to hold, R to retry, G for a random exercise in the group, F for one from all, Ctrl+Z to undo.</p></div>
 <div class="page card" id="profilePage"><h2>Profile</h2><p>Profiles aren’t available yet. Your exercises and statistics are saved in this browser.</p></div>
 <script>/*APP*/</script>
