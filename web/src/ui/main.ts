@@ -2,12 +2,13 @@ import { createGame, emptyBoard, move, rotate, hold, hardDrop, cellsOf, WIDTH, t
 import { shape, type Piece } from '../engine/pieces.ts';
 import { encodeBoard, decodeBoard, toStep, buildCheckpoints, advance, parseExercises, START, type Exercise, type Step, type Progress } from '../exercise/exercise.ts';
 import { startAttempt, finishAttempt, describe, pickRandom, NONE, type Group, type Stats } from '../exercise/library.ts';
-import { Shifter, SOFT_DROP_MS } from './handling.ts';
+import { Shifter, HANDLING } from './handling.ts';
 
 interface Setup { board: Board; active: Piece | ''; hold: Piece | ''; queue: string }
 const KEY = 'trainer-setup-v1';
-const ROWS = 23, S = 26, LEFT = 4;
-const COLORS: Record<string, string> = { I: '#31c7a0', O: '#d8b732', T: '#a5489c', S: '#83b332', Z: '#d0444f', J: '#5465c4', L: '#d98232', G: '#888' };
+const ROWS = 23, S = 30, LEFT = 4;
+const softMs = () => 1000 / (HANDLING.sdf * 1.2);
+const COLORS: Record<string, string> = { I: '#31c7a0', O: '#d8b732', T: '#a5489c', S: '#83b332', Z: '#d0444f', J: '#5465c4', L: '#d98232', G: '#b4b7c6' };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view'), g = canvas.getContext('2d')!;
 const pieces = (s: string) => [...s.toUpperCase()].filter(c => 'IOTSZJL'.includes(c)) as Piece[];
@@ -24,7 +25,7 @@ try { library = JSON.parse(localStorage.getItem(LIB) ?? '[]'); } catch {}
 const read = <T>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; } };
 const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { alert('Could not save. Export your library.'); } };
 let groups = read<Group[]>('trainer-groups-v1', []), stats = read<Record<string, Stats>>('trainer-stats-v1', {}), selected = '';
-let attempt = { started: false, done: false, assisted: false, at: 0 };
+let attempt = { started: false, done: false, assisted: false, at: 0, end: 0 };
 let hint: { text: string; cells?: number[]; color?: string; outline?: string[]; board?: string[] } | null = null, shown = 0;
 const group = () => groups.find(x => x.id === selected);
 const members = () => library.filter(e => !group() || group()!.ids.includes(e.id));
@@ -34,7 +35,7 @@ function count(p: Progress | null) {
   if (mode !== 'practice' || attempt.done) return;
   const id = current!.id;
   if (!attempt.started) { attempt.started = true; stats[id] = startAttempt(stats[id] ?? NONE); }
-  if (p && p.status !== 'playing') { attempt.done = true; stats[id] = finishAttempt(stats[id], p.status === 'solved', performance.now() - attempt.at, attempt.assisted); }
+  if (p && p.status !== 'playing') { attempt.done = true; attempt.end = performance.now(); stats[id] = finishAttempt(stats[id], p.status === 'solved', performance.now() - attempt.at, attempt.assisted); }
   write('trainer-stats-v1', stats); render();
 }
 function assist(next: NonNullable<typeof hint>) { if (!attempt.done) attempt.assisted = true; hint = next; }
@@ -66,18 +67,20 @@ function sync() {
 function setMode(next: typeof mode) {
   mode = next; editing = mode === 'edit'; past = []; future = []; steps = []; marks = []; progress = START;
   shifter.clear(); soft = false; game = newGame(); hint = null;
-  attempt = { started: false, done: false, assisted: false, at: performance.now() };
+  attempt = { started: false, done: false, assisted: false, at: performance.now(), end: 0 };
+  document.body.dataset.mode = next;
+  view(next === 'practice' ? 'practice' : 'editor'); $('cplist').hidden = true; $('cptoggle').textContent = 'Show';
   $('hints').hidden = mode !== 'practice';
-  $('mode').textContent = editing ? 'Record solution' : 'Back to editor';
   $('panel').hidden = !editing;
   $('mark').hidden = mode !== 'record';
-  $('form').hidden = mode === 'practice';
+  $('record').textContent = mode === 'record' ? 'Cancel recording' : 'Record solution';
+  render();
 }
 function status() {
   if (mode === 'record') return `Recording: ${steps.length} pieces, ${marks.length} checkpoints marked`;
-  if (mode === 'edit') return current ? `Editing “${current.name}”` : 'New exercise';
+  if (mode === 'edit') return document.body.dataset.view === 'practice' ? 'Pick an exercise on the left.' : '';
   if (progress.status !== 'playing') return progress.status === 'solved' ? `Solved “${current!.name}”!` : `${progress.reason}. R retries.`;
-  return `${current!.name}: checkpoint ${progress.checkpoint + 1} of ${current!.checkpoints.length}. ${current!.description}`;
+  return `Checkpoint ${progress.checkpoint + 1} of ${current!.checkpoints.length}`;
 }
 const snapshot = () => editing ? structuredClone(setup) : { game, steps, marks, progress };
 // history holds setups while editing and whole sessions while playing
@@ -100,37 +103,77 @@ function load(e: Exercise) {
     $<HTMLInputElement>(id).value = String(v);
   setMode('edit'); sync();
 }
+function view(name: string) {
+  document.body.dataset.view = name;
+  document.querySelectorAll('[data-go]').forEach(b => b.classList.toggle('on', (b as HTMLElement).dataset.go === name));
+}
+const el = (tag: string, text = '', cls = '') => { const n = document.createElement(tag); n.textContent = text; n.className = cls; return n; };
+const button = (text: string, run: () => void, cls = '') => { const b = el('button', text, cls); b.onclick = run; return b; };
+const closed = new Set<string>();
+const level = (n: number) => ['Very easy', 'Easy', 'Medium', 'Hard', 'Very hard'][n - 1] ?? 'Medium';
+function remove(e: Exercise) {
+  if (!confirm(`Delete “${e.name}”?`)) return;
+  current = null; delete stats[e.id]; write('trainer-stats-v1', stats);
+  for (const x of groups) x.ids = x.ids.filter(i => i !== e.id);
+  write('trainer-groups-v1', groups); store(library.filter(x => x.id !== e.id)); setMode('edit');
+}
 function render() {
-  $<HTMLSelectElement>('group').replaceChildren(new Option('All exercises', ''), ...groups.map(x => new Option(x.name, x.id)));
-  $<HTMLSelectElement>('group').value = selected;
-  $('summary').textContent = describe(members().map(e => stats[e.id]));
-  $('rename').hidden = $('drop').hidden = !group();
-  $('library').replaceChildren(...library.map(e => {
-    const li = document.createElement('li'), st = stats[e.id];
-    const g = group();
-    if (g) {
-      const box = document.createElement('input');
-      box.type = 'checkbox'; box.title = 'In this group'; box.checked = g.ids.includes(e.id);
-      box.onchange = () => { g.ids = box.checked ? [...g.ids, e.id] : g.ids.filter(i => i !== e.id); saveGroups(); };
-      li.append(box);
-    }
-    li.append(`${e.name} (${'★'.repeat(e.difficulty)}) ${e.tags.join(', ')}. ${describe([st])}${st?.bestMs ? `, best ${(st.bestMs / 1000).toFixed(1)}s` : ''} `);
-    const button = (text: string, run: () => void) => {
-      const b = document.createElement('button'); b.textContent = text; b.onclick = run; li.append(b);
-    };
-    button('Practice', () => practise(e));
-    button('Edit', () => load(e));
-    button('Delete', () => {
-      if (!confirm(`Delete “${e.name}”?`)) return;
-      if (current?.id === e.id) { current = null; setMode('edit'); }
-      delete stats[e.id]; write('trainer-stats-v1', stats);
-      for (const x of groups) x.ids = x.ids.filter(i => i !== e.id);
-      write('trainer-groups-v1', groups);
-      store(library.filter(x => x.id !== e.id));
-    });
-    return li;
+  const query = val('search').toLowerCase();
+  $('library').replaceChildren(...[{ id: '', name: 'All exercises', ids: library.map(e => e.id) }, ...groups].map(g => {
+    const d = el('details') as HTMLDetailsElement, head = el('summary', g.name);
+    const list = library.filter(e => g.ids.includes(e.id));
+    head.append(el('span', String(list.length)));
+    d.open = !closed.has(g.id);
+    head.onclick = () => { selected = g.id; if (d.open) closed.add(g.id); else closed.delete(g.id); };
+    d.append(head, ...list.filter(e => `${e.name} ${e.tags}`.toLowerCase().includes(query)).map(e => {
+      const st = stats[e.id];
+      return button(`${st?.solved ? '●' : st?.attempts ? '◐' : '○'}  ${e.name}`, () => { selected = g.id; practise(e); }, e.id === current?.id ? 'ex on' : 'ex');
+    }));
+    if (g.id) d.append(
+      button('Rename', () => { const n = prompt('New name', g.name)?.trim(); if (n) { g.name = n; saveGroups(); } }),
+      button('Delete group', () => { if (confirm(`Delete group “${g.name}”? Its exercises are kept.`)) { groups = groups.filter(x => x.id !== g.id); selected = ''; saveGroups(); } }));
+    return d;
+  }));
+  const e = current, i = members().findIndex(x => x.id === e?.id);
+  $('crumb').textContent = mode === 'practice' ? `${group()?.name ?? 'All exercises'} › ${e!.name}` : e ? `Editing ${e.name}` : 'New exercise';
+  $('position').textContent = `${i + 1} / ${members().length}`;
+  $('info').replaceChildren();
+  if (e) {
+    const tags = el('div');
+    tags.append(el('span', level(e.difficulty), 'tag level'), ...e.tags.map(t => el('span', t, 'tag')));
+    const st = stats[e.id];
+    const actions = el('p', '', 'row');
+    actions.append(button('Edit', () => load(e)), button('Delete', () => remove(e)));
+    $('info').append(el('h2', e.name), tags, el('p', e.description), el('p', `Validation: ${e.mode === 'exact' ? 'exact sequence' : 'board states'}`),
+      el('p', describe([st]) + (st?.bestMs ? `, best ${(st.bestMs / 1000).toFixed(1)}s` : '')), ...groups.map(g => {
+        const label = el('label'), box = document.createElement('input');
+        box.type = 'checkbox'; box.checked = g.ids.includes(e.id);
+        box.onchange = () => { g.ids = box.checked ? [...g.ids, e.id] : g.ids.filter(x => x !== e.id); saveGroups(); };
+        label.append(box, ` In ${g.name}`); return label;
+      }), actions);
+  } else $('info').append(el('p', 'No exercise selected.'));
+  const table = [['Exercise', 'Results', 'Best'], ...library.map(x => [x.name, describe([stats[x.id]]), stats[x.id]?.bestMs ? `${(stats[x.id].bestMs! / 1000).toFixed(1)}s` : ''])];
+  $('statsTable').replaceChildren(...table.map((r, n) => { const tr = el('tr'); tr.append(...r.map(c => el(n ? 'td' : 'th', c))); return tr; }));
+}
+let cpKey = '';
+function checkpoints() {
+  const on = mode === 'practice', list = on ? current!.checkpoints : [];
+  const key = on ? `${current!.id} ${progress.checkpoint} ${attempt.at}` : '';
+  if (key === cpKey) return;
+  cpKey = key;
+  $('cptitle').textContent = `Checkpoints (${on ? progress.checkpoint : 0}/${list.length})`;
+  let total = 0;
+  $('cplist').replaceChildren(...[null, ...list].map((c, n) => {
+    total += c?.pieces ?? 0;
+    const row = el('div', '', n === progress.checkpoint ? 'cp on' : 'cp'), thumb = document.createElement('canvas');
+    thumb.width = 60; thumb.height = 48;
+    const t = thumb.getContext('2d')!, rows = c ? c.board : current?.setup.board ?? [];
+    rows.slice(0, 8).forEach((r, y) => [...r].forEach((v, x) => { if (v !== '.') { t.fillStyle = COLORS[v] ?? COLORS.G; t.fillRect(x * 6, 42 - y * 6, 5, 5); } }));
+    row.append(el('b', String(n)), el('span', c ? `After ${total} placement${total > 1 ? 's' : ''}` : 'Start'), thumb);
+    return row;
   }));
 }
+
 function saveExercise() {
   const unchanged = current && JSON.stringify(current.setup) === JSON.stringify(setupData());
   if (!val('name').trim()) return alert('Give the exercise a name.');
@@ -152,7 +195,7 @@ function saveExercise() {
 const actions: Record<string, () => void> = {
   ArrowLeft: () => { shifter.press(-1); game = move(game, -1, 0); },
   ArrowRight: () => { shifter.press(1); game = move(game, 1, 0); },
-  ArrowDown: () => { soft = true; softDebt = SOFT_DROP_MS; },
+  ArrowDown: () => { soft = true; softDebt = softMs(); },
   ArrowUp: () => { game = rotate(game, 1); }, KeyX: () => { game = rotate(game, 1); },
   KeyZ: () => { game = rotate(game, 3); }, ControlLeft: () => { game = rotate(game, 3); },
   KeyA: () => { game = rotate(game, 2); },
@@ -169,6 +212,8 @@ const actions: Record<string, () => void> = {
   KeyR: () => setMode(mode),
 };
 addEventListener('keydown', e => {
+  const v = document.body.dataset.view;
+  if (v !== 'practice' && v !== 'editor') return;
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return;
   if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
     e.preventDefault();
@@ -193,7 +238,7 @@ function paint(e: PointerEvent) {
   setup.board[y][x] = painting; game = newGame(); save();
 }
 canvas.onpointerdown = e => {
-  if (!editing) return;
+  if (!editing || document.body.dataset.view !== 'editor') return;
   record();
   painting = e.button === 2 ? null : (($<HTMLSelectElement>('color').value || null) as Cell);
   paint(e);
@@ -202,7 +247,8 @@ canvas.onpointermove = paint;
 addEventListener('pointerup', () => { painting = undefined; });
 canvas.oncontextmenu = e => e.preventDefault();
 
-$('mode').onclick = () => setMode(editing ? 'record' : 'edit');
+$('record').onclick = () => setMode(mode === 'record' ? 'edit' : 'record');
+$('retry').onclick = () => setMode(mode);
 addEventListener('click', e => (e.target as HTMLElement).closest('button')?.blur());
 $('mark').onclick = () => { if (steps.length > (marks.at(-1) ?? 0)) { record(); marks = [...marks, steps.length]; } };
 $('save').onclick = saveExercise;
@@ -229,19 +275,29 @@ $('redo').onclick = () => step(future, past);
 for (const id of ['active', 'hold', 'queue'] as const)
   $<HTMLInputElement>(id).onchange = e => { record(); (setup as any)[id] = (e.target as HTMLInputElement).value; sync(); };
 
-function square(col: number, row: number, color: string, alpha = 1) {
-  g.globalAlpha = alpha; g.fillStyle = color;
-  g.fillRect(col * S + 1, row * S + 1, S - 2, S - 2); g.globalAlpha = 1;
+function square(col: number, row: number, color: string, alpha = 1, size = S) {
+  g.globalAlpha = alpha; g.fillStyle = color; g.beginPath();
+  g.roundRect(col * S + 1, row * S + 1, size - 2, size - 2, 3); g.fill(); g.globalAlpha = 1;
 }
-function mini(p: Piece, col: number, row: number) {
-  for (const [x, y] of shape(p, 0)) square(col + x * 0.8, row - y * 0.8, COLORS[p]);
+function panel(x: number, title: string, height: number) {
+  g.fillStyle = '#101125'; g.strokeStyle = '#3a3c68'; g.lineWidth = 1.5;
+  g.beginPath(); g.roundRect(x, 3 * S, LEFT * S - 14, height, 10); g.fill(); g.stroke();
+  g.fillStyle = '#ecebff'; g.font = '600 15px system-ui'; g.textAlign = 'center';
+  g.fillText(title, x + (LEFT * S - 14) / 2, 3 * S + 24);
+}
+function mini(p: Piece, center: number, top: number) {
+  const cells = shape(p, 0), xs = cells.map(c => c[0]), ys = cells.map(c => c[1]), m = 22;
+  const left = center - (Math.min(...xs) + Math.max(...xs) + 1) * m / 2;
+  for (const [x, y] of cells) square((left + x * m) / S, (top + (Math.max(...ys) - y) * m) / S, COLORS[p], 1, m);
 }
 function draw() {
   g.clearRect(0, 0, canvas.width, canvas.height);
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < WIDTH; x++) {
-    const c = hint?.board ? (hint.board[y]?.[x] === '#' || /[IOTSZJLG]/.test(hint.board[y]?.[x] ?? '') ? 'G' : null) : game.board[y][x];
-    square(LEFT + x, ROWS - 1 - y, c ? COLORS[c] : y < 20 ? '#222' : '#161616');
+    const c = hint?.board ? (/[#IOTSZJLG]/.test(hint.board[y]?.[x] ?? '.') ? 'G' : null) : game.board[y][x];
+    if (y < 20) { g.fillStyle = '#0e0f22'; g.fillRect((LEFT + x) * S, (ROWS - 1 - y) * S, S, S); g.strokeStyle = '#242648'; g.lineWidth = 1; g.strokeRect((LEFT + x) * S, (ROWS - 1 - y) * S, S, S); }
+    if (c) square(LEFT + x, ROWS - 1 - y, COLORS[c]);
   }
+  g.strokeStyle = '#7b5cf0'; g.lineWidth = 3; g.strokeRect(LEFT * S - 1, 3 * S - 1, WIDTH * S + 2, 20 * S - 1);
   if (game.active && !hint?.board) {
     let ghost = game;
     for (let n = move(ghost, 0, -1); n !== ghost; n = move(ghost, 0, -1)) ghost = n;
@@ -251,26 +307,52 @@ function draw() {
   const outline = (x: number, y: number, color: string) => { g.strokeStyle = color; g.lineWidth = 3; g.strokeRect((LEFT + x) * S + 3, (ROWS - 1 - y) * S + 3, S - 6, S - 6); };
   for (const i of hint?.cells ?? []) outline(i % WIDTH, Math.floor(i / WIDTH), hint!.color!);
   hint?.outline?.forEach((r, y) => [...r].forEach((c, x) => { if (c !== '.') outline(x, y, '#fff'); }));
-  g.fillStyle = '#999'; g.font = '14px sans-serif';
-  g.fillText('HOLD', 8, 20); g.fillText('NEXT', (LEFT + WIDTH) * S + 8, 20);
-  if (game.hold) mini(game.hold, 0.3, 3);
-  game.queue.slice(0, 5).forEach((p, i) => mini(p, LEFT + WIDTH + 0.4, 3 + i * 2.6));
-  if (game.toppedOut) g.fillText('TOPPED OUT', 8, 200);
+  const right = (LEFT + WIDTH) * S + 12, half = (LEFT * S - 14) / 2;
+  panel(2, 'Hold', 130); panel(right, 'Next', 390);
+  if (game.hold) mini(game.hold, 2 + half, 3 * S + 52);
+  game.queue.slice(0, 5).forEach((p, i) => mini(p, right + half, 3 * S + 50 + i * 68));
+  if (game.toppedOut) { g.fillStyle = '#ff7b8a'; g.fillText('Topped out', 2 + half, 9 * S); }
 }
 function frame(now: number) {
   const dt = now - last; last = now;
   if (!editing) {
     const n = shifter.tick(dt);
     for (let i = 0; i < Math.abs(n); i++) game = move(game, Math.sign(n), 0);
-    if (soft) for (softDebt += dt; softDebt >= SOFT_DROP_MS; softDebt -= SOFT_DROP_MS) game = move(game, 0, -1);
+    if (soft) for (softDebt += dt; softDebt >= softMs(); softDebt -= softMs()) game = move(game, 0, -1);
   }
-  $('status').textContent = hint ? hint.text : status(); draw(); requestAnimationFrame(frame);
+  $('status').textContent = status(); $('hinttext').textContent = hint?.text ?? '';
+  const secs = mode === 'practice' ? ((attempt.end || now) - attempt.at) / 1000 : 0;
+  $('counter').textContent = mode === 'practice' ? `Pieces ${progress.placed}    Time ${secs.toFixed(2)}s` : '';
+  checkpoints(); draw(); requestAnimationFrame(frame);
 }
-$<HTMLSelectElement>('group').onchange = e => { selected = (e.target as HTMLSelectElement).value; render(); };
+document.querySelectorAll<HTMLElement>('[data-go]').forEach(b => b.onclick = () => {
+  const go = b.dataset.go!;
+  if (go === 'practice' && current && mode !== 'practice') practise(current);
+  else if (go === 'editor' && mode === 'practice') load(current!);
+  else view(go);
+});
 $('add').onclick = () => { const name = prompt('Group name')?.trim(); if (name) { selected = Date.now().toString(36); groups.push({ id: selected, name, ids: [] }); saveGroups(); } };
-$('rename').onclick = () => { const name = prompt('New name', group()!.name)?.trim(); if (name) { group()!.name = name; saveGroups(); } };
-$('drop').onclick = () => { if (confirm(`Delete group “${group()!.name}”? Its exercises are kept.`)) { groups = groups.filter(x => x.id !== selected); selected = ''; saveGroups(); } };
-$('random').onclick = () => practise(pickRandom(members(), mode === 'practice' ? current?.id : undefined));
+$('search').oninput = () => render();
+$('random').onclick = () => { selected = ''; practise(pickRandom(library, current?.id)); };
+$('randomGroup').onclick = () => practise(pickRandom(members(), current?.id));
+const turn = (d: number) => { const m = members(); if (m.length) practise(m[(m.findIndex(x => x.id === current?.id) + d + m.length) % m.length]); };
+$('prev').onclick = () => turn(-1);
+$('nextex').onclick = () => turn(1);
+$('cptoggle').onclick = () => {
+  const show = $('cplist').hidden;
+  $('cplist').hidden = !show; $('cptoggle').textContent = show ? 'Hide' : 'Show';
+  if (show && !attempt.done) attempt.assisted = true;
+};
+const opts = (id: string, list: [string, string][]) => $(id).append(...list.map(([v, t]) => new Option(t, v)));
+const all: [string, string][] = [...'IOTSZJL'].map(p => [p, p]);
+opts('color', [['G', 'Garbage'], ...all, ['', 'Erase']]); opts('active', [['', 'From queue'], ...all]); opts('hold', [['', 'Empty'], ...all]);
+opts('difficulty', [1, 2, 3, 4, 5].map(n => [String(n), level(n)]));
+Object.assign(HANDLING, read('trainer-handling-v1', {}));
+for (const k of ['das', 'arr', 'sdf'] as const) {
+  const input = $<HTMLInputElement>(k);
+  input.value = String(Math.round(HANDLING[k]));
+  input.onchange = () => { HANDLING[k] = Math.max(k === 'sdf' ? 1 : 0, Number(input.value) || 0); input.value = String(HANDLING[k]); write('trainer-handling-v1', HANDLING); };
+}
 $('hpiece').onclick = () => assist({ text: `Recorded next piece: ${current!.solution[progress.placed]?.piece ?? 'none'}` });
 $('hplace').onclick = nextPlacement;
 $('hcheck').onclick = () => assist({ text: 'Next checkpoint: outlined cells must be filled, all others empty', outline: current!.checkpoints[progress.checkpoint]?.board ?? [] });
@@ -278,4 +360,4 @@ $('hsol').onclick = () => solutionStep(0);
 $('hprev').onclick = () => hint?.board && solutionStep(shown - 1);
 $('hnext').onclick = () => hint?.board && solutionStep(shown + 1);
 $('hoff').onclick = () => { hint = null; };
-render(); sync(); setMode('edit'); requestAnimationFrame(frame);
+sync(); setMode('edit'); view('practice'); requestAnimationFrame(frame);
