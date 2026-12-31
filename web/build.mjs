@@ -14,12 +14,15 @@ canvas{max-height:95vh;max-width:100%;touch-action:none}aside{width:260px}label{
 <label>Queue <input id="queue" size="16"></label>
 <button id="undo">Undo</button><button id="redo">Redo</button><button id="clear">Clear board</button>
 <p>Drag to paint, right-drag to erase.</p></div>
+<div id="hints"><button id="hpiece">Next piece</button><button id="hplace">Next placement</button><button id="hcheck">Next checkpoint</button>
+<button id="hsol">Show solution</button><button id="hprev">◀</button><button id="hnext">▶</button><button id="hoff">Hide hint</button></div>
 <div id="form"><label>Name <input id="name"></label><label>Description <input id="desc"></label>
 <label>Difficulty <select id="difficulty">${opts([1, 2, 3, 4, 5].map(n => [n, n]))}</select></label>
 <label>Tags, comma separated <input id="tags"></label>
 <label>Validation <select id="validation">${opts([['exact', 'Exact sequence'], ['board', 'Board states']])}</select></label>
 <label><input type="checkbox" id="clears"> Checkpoints require the same clear or spin</label>
 <button id="save">Save exercise</button><button id="new">New</button></div>
-<h3>Exercises</h3><ul id="library"></ul><button id="export">Export</button><label>Import <input type="file" id="import" accept=".json"></label>
+<h3>Exercises</h3><select id="group"></select><button id="add">New group</button><button id="rename">Rename</button><button id="drop">Delete group</button>
+<p id="summary"></p><button id="random">Random practice</button><ul id="library"></ul><button id="export">Export</button><label>Import <input type="file" id="import" accept=".json"></label>
 <p>←→ move, ↓ soft drop, Space hard drop, ↑/X clockwise, Z/Ctrl counter-clockwise, A 180°, C/Shift hold, R retry, Ctrl+Z / Ctrl+Y undo and redo</p></aside>
 <script>${out.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`);

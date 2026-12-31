@@ -1,6 +1,7 @@
 import { createGame, emptyBoard, move, rotate, hold, hardDrop, cellsOf, WIDTH, type State, type Cell, type Board } from '../engine/game.ts';
 import { shape, type Piece } from '../engine/pieces.ts';
 import { encodeBoard, decodeBoard, toStep, buildCheckpoints, advance, parseExercises, START, type Exercise, type Step, type Progress } from '../exercise/exercise.ts';
+import { startAttempt, finishAttempt, describe, pickRandom, NONE, type Group, type Stats } from '../exercise/library.ts';
 import { Shifter, SOFT_DROP_MS } from './handling.ts';
 
 interface Setup { board: Board; active: Piece | ''; hold: Piece | ''; queue: string }
@@ -20,6 +21,37 @@ let soft = false, softDebt = 0, last = performance.now();
 const LIB = 'trainer-exercises-v1';
 let library: Exercise[] = [], current: Exercise | null = null, steps: Step[] = [], marks: number[] = [], progress: Progress = START;
 try { library = JSON.parse(localStorage.getItem(LIB) ?? '[]'); } catch {}
+const read = <T>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; } };
+const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { alert('Could not save. Export your library.'); } };
+let groups = read<Group[]>('trainer-groups-v1', []), stats = read<Record<string, Stats>>('trainer-stats-v1', {}), selected = '';
+let attempt = { started: false, done: false, assisted: false, at: 0 };
+let hint: { text: string; cells?: number[]; color?: string; outline?: string[]; board?: string[] } | null = null, shown = 0;
+const group = () => groups.find(x => x.id === selected);
+const members = () => library.filter(e => !group() || group()!.ids.includes(e.id));
+const saveGroups = () => { write('trainer-groups-v1', groups); render(); };
+function practise(e?: Exercise) { if (!e) return alert('No exercises here yet.'); current = e; setMode('practice'); }
+function count(p: Progress | null) {
+  if (mode !== 'practice' || attempt.done) return;
+  const id = current!.id;
+  if (!attempt.started) { attempt.started = true; stats[id] = startAttempt(stats[id] ?? NONE); }
+  if (p && p.status !== 'playing') { attempt.done = true; stats[id] = finishAttempt(stats[id], p.status === 'solved', performance.now() - attempt.at, attempt.assisted); }
+  write('trainer-stats-v1', stats); render();
+}
+function assist(next: NonNullable<typeof hint>) { if (!attempt.done) attempt.assisted = true; hint = next; }
+function solutionStep(i: number) {
+  const sol = current!.solution;
+  shown = Math.max(0, Math.min(sol.length - 1, i));
+  const st = sol[shown];
+  assist({ text: `Solution ${shown + 1}/${sol.length}: ${st.piece}`, cells: st.cells, color: COLORS[st.piece],
+    board: shown ? sol[shown - 1].after : current!.setup.board });
+}
+function nextPlacement() {
+  const sol = current!.solution, st = sol[progress.placed];
+  const before = progress.placed ? sol[progress.placed - 1]?.after : current!.setup.board;
+  if (!st || String(encodeBoard(game.board, false)) !== String(before.map(r => r.replace(/[^.]/g, '#'))))
+    return assist({ text: 'Your order differs from the recorded one. Use the checkpoint hint.' });
+  assist({ text: `Place ${st.piece} on the outlined cells`, cells: st.cells, color: COLORS[st.piece] });
+}
 const val = (id: string) => $<HTMLInputElement>(id).value;
 const setupData = () => ({ board: encodeBoard(setup.board), active: setup.active, hold: setup.hold, queue: setup.queue });
 const source = (): Setup => mode === 'practice' ? { ...current!.setup, board: decodeBoard(current!.setup.board) } : setup;
@@ -33,7 +65,9 @@ function sync() {
 }
 function setMode(next: typeof mode) {
   mode = next; editing = mode === 'edit'; past = []; future = []; steps = []; marks = []; progress = START;
-  shifter.clear(); soft = false; game = newGame();
+  shifter.clear(); soft = false; game = newGame(); hint = null;
+  attempt = { started: false, done: false, assisted: false, at: performance.now() };
+  $('hints').hidden = mode !== 'practice';
   $('mode').textContent = editing ? 'Record solution' : 'Back to editor';
   $('panel').hidden = !editing;
   $('mark').hidden = mode !== 'record';
@@ -51,13 +85,13 @@ function record() { past.push(snapshot()); future = []; }
 function step(from: any[], to: any[]) {
   const item = from.pop();
   if (!item) return;
-  to.push(snapshot());
+  to.push(snapshot()); hint = null; attempt.assisted = true;
   if (editing) { setup = item; sync(); } else ({ game, steps, marks, progress } = item);
 }
 
 function store(list: Exercise[]) {
   library = list;
-  try { localStorage.setItem(LIB, JSON.stringify(list)); } catch { alert('Could not save. Export your exercises.'); }
+  write(LIB, list);
   render();
 }
 function load(e: Exercise) {
@@ -67,15 +101,33 @@ function load(e: Exercise) {
   setMode('edit'); sync();
 }
 function render() {
+  $<HTMLSelectElement>('group').replaceChildren(new Option('All exercises', ''), ...groups.map(x => new Option(x.name, x.id)));
+  $<HTMLSelectElement>('group').value = selected;
+  $('summary').textContent = describe(members().map(e => stats[e.id]));
+  $('rename').hidden = $('drop').hidden = !group();
   $('library').replaceChildren(...library.map(e => {
-    const li = document.createElement('li');
-    li.append(`${e.name} (${'★'.repeat(e.difficulty)}) ${e.tags.join(', ')} `);
+    const li = document.createElement('li'), st = stats[e.id];
+    const g = group();
+    if (g) {
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.title = 'In this group'; box.checked = g.ids.includes(e.id);
+      box.onchange = () => { g.ids = box.checked ? [...g.ids, e.id] : g.ids.filter(i => i !== e.id); saveGroups(); };
+      li.append(box);
+    }
+    li.append(`${e.name} (${'★'.repeat(e.difficulty)}) ${e.tags.join(', ')}. ${describe([st])}${st?.bestMs ? `, best ${(st.bestMs / 1000).toFixed(1)}s` : ''} `);
     const button = (text: string, run: () => void) => {
       const b = document.createElement('button'); b.textContent = text; b.onclick = run; li.append(b);
     };
-    button('Practice', () => { current = e; setMode('practice'); });
+    button('Practice', () => practise(e));
     button('Edit', () => load(e));
-    button('Delete', () => { if (confirm(`Delete “${e.name}”?`)) { if (current?.id === e.id) { current = null; setMode('edit'); } store(library.filter(x => x.id !== e.id)); } });
+    button('Delete', () => {
+      if (!confirm(`Delete “${e.name}”?`)) return;
+      if (current?.id === e.id) { current = null; setMode('edit'); }
+      delete stats[e.id]; write('trainer-stats-v1', stats);
+      for (const x of groups) x.ids = x.ids.filter(i => i !== e.id);
+      write('trainer-groups-v1', groups);
+      store(library.filter(x => x.id !== e.id));
+    });
     return li;
   }));
 }
@@ -92,6 +144,7 @@ function saveExercise() {
     checkpoints: steps.length ? buildCheckpoints(steps, marks, checked) : current!.checkpoints,
   };
   current = exercise;
+  if (steps.length) { delete stats[exercise.id]; write('trainer-stats-v1', stats); }
   store([...library.filter(e => e.id !== exercise.id), exercise]);
   setMode('edit');
 }
@@ -103,15 +156,15 @@ const actions: Record<string, () => void> = {
   ArrowUp: () => { game = rotate(game, 1); }, KeyX: () => { game = rotate(game, 1); },
   KeyZ: () => { game = rotate(game, 3); }, ControlLeft: () => { game = rotate(game, 3); },
   KeyA: () => { game = rotate(game, 2); },
-  KeyC: () => { const n = hold(game); if (n !== game) { record(); game = n; } },
+  KeyC: () => { const n = hold(game); if (n !== game) { record(); game = n; hint = null; count(null); } },
   ShiftLeft: () => actions.KeyC(),
   Space: () => {
     if (progress.status !== 'playing') return;
     const r = hardDrop(game);
     if (!r.placement) return;
-    record(); game = r.state;
+    record(); game = r.state; hint = null;
     if (mode === 'record') steps = [...steps, toStep(r.placement, game.board)];
-    else progress = advance(current!, progress, r.placement, game.board);
+    else if (mode === 'practice') { progress = advance(current!, progress, r.placement, game.board); count(progress); }
   },
   KeyR: () => setMode(mode),
 };
@@ -156,13 +209,16 @@ $('save').onclick = saveExercise;
 $('new').onclick = () => { current = null; for (const id of ['name', 'desc', 'tags']) $<HTMLInputElement>(id).value = ''; setMode('edit'); };
 $('export').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(library, null, 2)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ exercises: library, groups, stats }, null, 2)], { type: 'application/json' }));
   a.download = 'exercises.json'; a.click();
 };
 $<HTMLInputElement>('import').onchange = async e => {
   const input = e.target as HTMLInputElement;
   try {
-    const added = parseExercises(await input.files![0].text());
+    const data = JSON.parse(await input.files![0].text());
+    const added = parseExercises(JSON.stringify(data.exercises ?? data));
+    groups = [...groups.filter(x => !data.groups?.some((n: Group) => n.id === x.id)), ...(data.groups ?? [])];
+    stats = { ...data.stats, ...stats }; write('trainer-stats-v1', stats); write('trainer-groups-v1', groups);
     store([...library.filter(x => !added.some(n => n.id === x.id)), ...added]);
   } catch (err) { alert(`Import failed: ${(err as Error).message}`); }
   input.value = '';
@@ -183,15 +239,18 @@ function mini(p: Piece, col: number, row: number) {
 function draw() {
   g.clearRect(0, 0, canvas.width, canvas.height);
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < WIDTH; x++) {
-    const c = game.board[y][x];
+    const c = hint?.board ? (hint.board[y]?.[x] === '#' || /[IOTSZJLG]/.test(hint.board[y]?.[x] ?? '') ? 'G' : null) : game.board[y][x];
     square(LEFT + x, ROWS - 1 - y, c ? COLORS[c] : y < 20 ? '#222' : '#161616');
   }
-  if (game.active) {
+  if (game.active && !hint?.board) {
     let ghost = game;
     for (let n = move(ghost, 0, -1); n !== ghost; n = move(ghost, 0, -1)) ghost = n;
     for (const [s, a] of [[ghost, 0.3], [game, 1]] as const)
       for (const [x, y] of cellsOf(s.active!)) if (y < ROWS) square(LEFT + x, ROWS - 1 - y, COLORS[s.active!.piece], a);
   }
+  const outline = (x: number, y: number, color: string) => { g.strokeStyle = color; g.lineWidth = 3; g.strokeRect((LEFT + x) * S + 3, (ROWS - 1 - y) * S + 3, S - 6, S - 6); };
+  for (const i of hint?.cells ?? []) outline(i % WIDTH, Math.floor(i / WIDTH), hint!.color!);
+  hint?.outline?.forEach((r, y) => [...r].forEach((c, x) => { if (c !== '.') outline(x, y, '#fff'); }));
   g.fillStyle = '#999'; g.font = '14px sans-serif';
   g.fillText('HOLD', 8, 20); g.fillText('NEXT', (LEFT + WIDTH) * S + 8, 20);
   if (game.hold) mini(game.hold, 0.3, 3);
@@ -205,6 +264,18 @@ function frame(now: number) {
     for (let i = 0; i < Math.abs(n); i++) game = move(game, Math.sign(n), 0);
     if (soft) for (softDebt += dt; softDebt >= SOFT_DROP_MS; softDebt -= SOFT_DROP_MS) game = move(game, 0, -1);
   }
-  $('status').textContent = status(); draw(); requestAnimationFrame(frame);
+  $('status').textContent = hint ? hint.text : status(); draw(); requestAnimationFrame(frame);
 }
+$<HTMLSelectElement>('group').onchange = e => { selected = (e.target as HTMLSelectElement).value; render(); };
+$('add').onclick = () => { const name = prompt('Group name')?.trim(); if (name) { selected = Date.now().toString(36); groups.push({ id: selected, name, ids: [] }); saveGroups(); } };
+$('rename').onclick = () => { const name = prompt('New name', group()!.name)?.trim(); if (name) { group()!.name = name; saveGroups(); } };
+$('drop').onclick = () => { if (confirm(`Delete group “${group()!.name}”? Its exercises are kept.`)) { groups = groups.filter(x => x.id !== selected); selected = ''; saveGroups(); } };
+$('random').onclick = () => practise(pickRandom(members(), mode === 'practice' ? current?.id : undefined));
+$('hpiece').onclick = () => assist({ text: `Recorded next piece: ${current!.solution[progress.placed]?.piece ?? 'none'}` });
+$('hplace').onclick = nextPlacement;
+$('hcheck').onclick = () => assist({ text: 'Next checkpoint: outlined cells must be filled, all others empty', outline: current!.checkpoints[progress.checkpoint]?.board ?? [] });
+$('hsol').onclick = () => solutionStep(0);
+$('hprev').onclick = () => hint?.board && solutionStep(shown - 1);
+$('hnext').onclick = () => hint?.board && solutionStep(shown + 1);
+$('hoff').onclick = () => { hint = null; };
 render(); sync(); setMode('edit'); requestAnimationFrame(frame);
