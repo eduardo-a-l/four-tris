@@ -6,7 +6,7 @@ const pieces = [...'IOTSZJL'].map(p => [p, p]);
 mkdirSync('dist', { recursive: true });
 writeFileSync('dist/trainer.html', `<!doctype html><meta charset="utf-8"><title>Tetris Practice Trainer</title>
 <style>body{background:#111;color:#ddd;font:14px sans-serif;display:flex;flex-wrap:wrap;gap:16px;justify-content:center}
-canvas{max-height:95vh;max-width:100%;touch-action:none}aside{width:260px}label{display:block;margin:8px 0}button{margin:2px}</style>
+canvas{align-self:flex-start;position:sticky;top:8px;width:auto;height:auto;max-height:95vh;max-width:100%;touch-action:none}aside{width:260px}label{display:block;margin:8px 0}button{margin:2px}</style>
 <canvas id="view" width="468" height="598"></canvas><aside><p id="status"></p><button id="mode">Record solution</button><button id="mark">Mark checkpoint</button>
 <div id="panel"><label>Paint <select id="color">${opts([['G', 'Garbage'], ...pieces, ['', 'Erase']])}</select></label>
 <label>Active <select id="active">${opts([['', 'From queue'], ...pieces])}</select></label>
